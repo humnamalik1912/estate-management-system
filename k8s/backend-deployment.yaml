@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: estate-backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: estate-backend
+  template:
+    metadata:
+      labels:
+        app: estate-backend
+    spec:
+      containers:
+        - name: backend
+          image: estate-backend:latest
+          ports:
+            - containerPort: 5000
+          env:
+            - name: PORT
+              value: "5000"
+            - name: MONGO_URI
+              value: mongodb://mongo:27017/estate_management
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: estate-backend-secrets
+                  key: jwt-secret
+            - name: COOKIE_SECURE
+              value: "true"
+            - name: WEB_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: estate-backend-config
+                  key: web-origin
+                  optional: true
