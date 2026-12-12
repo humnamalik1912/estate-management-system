@@ -188,9 +188,9 @@ pipeline {
         always {
             script {
                 if (isUnix()) {
-                    sh 'docker images estate-backend estate-frontend 2>/dev/null || true'
+                    sh 'docker images estate-backend 2>/dev/null || true; docker images estate-frontend 2>/dev/null || true'
                 } else {
-                    bat '"%DOCKER%" images estate-backend estate-frontend'
+                    bat '"%DOCKER%" images estate-backend || exit /b 0 & "%DOCKER%" images estate-frontend || exit /b 0'
                 }
             }
         }
