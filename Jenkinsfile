@@ -20,6 +20,8 @@ pipeline {
 
     environment {
         BUILD_IMAGE_TAG = "${params.IMAGE_TAG ?: env.BUILD_NUMBER}"
+        DOCKER = 'C:\\Users\\Amjad\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.exe'
+        KUBECTL = 'C:\\Users\\Amjad\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\kubectl.exe'
     }
 
     stages {
@@ -40,7 +42,7 @@ pipeline {
                     if (isUnix()) {
                         sh 'node --version && npm --version && docker --version && kubectl version --client'
                     } else {
-                        bat 'node --version && npm --version && docker --version && kubectl version --client'
+                        bat 'node --version && npm --version && "%DOCKER%" --version && "%KUBECTL%" version --client'
                     }
                 }
             }
@@ -93,8 +95,8 @@ pipeline {
                         sh "docker build -t '${backendImage}' -t '${registry ? registry + '/estate-backend:latest' : 'estate-backend:latest'}' ./backend"
                         sh "docker build -t '${frontendImage}' -t '${registry ? registry + '/estate-frontend:latest' : 'estate-frontend:latest'}' ./frontend"
                     } else {
-                        bat "docker build -t \"${backendImage}\" -t \"${registry ? registry + '/estate-backend:latest' : 'estate-backend:latest'}\" .\\backend"
-                        bat "docker build -t \"${frontendImage}\" -t \"${registry ? registry + '/estate-frontend:latest' : 'estate-frontend:latest'}\" .\\frontend"
+                        bat "\"%DOCKER%\" build -t \"${backendImage}\" -t \"${registry ? registry + '/estate-backend:latest' : 'estate-backend:latest'}\" .\\backend"
+                        bat "\"%DOCKER%\" build -t \"${frontendImage}\" -t \"${registry ? registry + '/estate-frontend:latest' : 'estate-frontend:latest'}\" .\\frontend"
                     }
                 }
             }
@@ -126,9 +128,9 @@ pipeline {
                             sh 'docker push "${IMAGE_REGISTRY}/estate-backend:latest" && docker push "${IMAGE_REGISTRY}/estate-frontend:latest"'
                         } else {
                             withEnv(["REGISTRY_HOST=${registryHost}"]) {
-                                bat 'docker login "%REGISTRY_HOST%" -u "%REGISTRY_USERNAME%" -p "%REGISTRY_PASSWORD%"'
-                                bat 'docker push "%BACKEND_IMAGE%" && docker push "%FRONTEND_IMAGE%"'
-                                bat 'docker push "%IMAGE_REGISTRY%/estate-backend:latest" && docker push "%IMAGE_REGISTRY%/estate-frontend:latest"'
+                                bat '"%DOCKER%" login "%REGISTRY_HOST%" -u "%REGISTRY_USERNAME%" -p "%REGISTRY_PASSWORD%"'
+                                bat '"%DOCKER%" push "%BACKEND_IMAGE%" && "%DOCKER%" push "%FRONTEND_IMAGE%"'
+                                bat '"%DOCKER%" push "%IMAGE_REGISTRY%/estate-backend:latest" && "%DOCKER%" push "%IMAGE_REGISTRY%/estate-frontend:latest"'
                             }
                         }
                     }
@@ -161,14 +163,14 @@ pipeline {
                             sh 'kubectl rollout status deployment/estate-backend --timeout=180s'
                             sh 'kubectl rollout status deployment/estate-frontend --timeout=180s'
                         } else {
-                            bat 'kubectl apply -f k8s\\mongo.yaml'
-                            bat 'kubectl apply -f k8s\\backend-deployment.yaml'
-                            bat 'kubectl apply -f k8s\\frontend-deployment.yaml'
-                            bat 'kubectl apply -f k8s\\services.yaml'
-                            bat 'kubectl set image deployment/estate-backend backend="%BACKEND_IMAGE%"'
-                            bat 'kubectl set image deployment/estate-frontend frontend="%FRONTEND_IMAGE%"'
-                            bat 'kubectl rollout status deployment/estate-backend --timeout=180s'
-                            bat 'kubectl rollout status deployment/estate-frontend --timeout=180s'
+                            bat '"%KUBECTL%" apply -f k8s\\mongo.yaml'
+                            bat '"%KUBECTL%" apply -f k8s\\backend-deployment.yaml'
+                            bat '"%KUBECTL%" apply -f k8s\\frontend-deployment.yaml'
+                            bat '"%KUBECTL%" apply -f k8s\\services.yaml'
+                            bat '"%KUBECTL%" set image deployment/estate-backend backend="%BACKEND_IMAGE%"'
+                            bat '"%KUBECTL%" set image deployment/estate-frontend frontend="%FRONTEND_IMAGE%"'
+                            bat '"%KUBECTL%" rollout status deployment/estate-backend --timeout=180s'
+                            bat '"%KUBECTL%" rollout status deployment/estate-frontend --timeout=180s'
                         }
                     }
                 }
@@ -188,7 +190,7 @@ pipeline {
                 if (isUnix()) {
                     sh 'docker images estate-backend estate-frontend 2>/dev/null || true'
                 } else {
-                    bat 'docker images estate-backend estate-frontend'
+                    bat '"%DOCKER%" images estate-backend estate-frontend'
                 }
             }
         }
