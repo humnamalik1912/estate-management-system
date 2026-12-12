@@ -2,11 +2,15 @@
 pipeline {
     agent any
 
+    environment {
+        DOCKER = 'C:\\Users\\Amjad\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.exe'
+    }
+
     stages {
 
         stage('Git Checkout') {
             steps {
-                echo 'Source code downloaded from GitHub'
+                echo 'Code downloaded from GitHub'
             }
         }
 
@@ -14,7 +18,7 @@ pipeline {
             steps {
                 bat 'node --version'
                 bat 'npm --version'
-                bat 'docker --version'
+                bat '"%DOCKER%" --version'
                 bat 'kubectl version --client'
             }
         }
@@ -22,7 +26,7 @@ pipeline {
         stage('Build Backend Image') {
             steps {
                 dir('backend') {
-                    bat 'docker build -t estate-management-system-backend:latest .'
+                    bat '"%DOCKER%" build -t estate-management-system-backend:latest .'
                 }
             }
         }
@@ -30,11 +34,10 @@ pipeline {
         stage('Build Frontend Image') {
             steps {
                 dir('frontend') {
-                    bat 'docker build -t estate-management-system-frontend:latest .'
+                    bat '"%DOCKER%" build -t estate-management-system-frontend:latest .'
                 }
             }
         }
-
     }
 
     post {
