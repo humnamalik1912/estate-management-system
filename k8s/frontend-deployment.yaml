@@ -15,5 +15,6 @@ spec:
       containers:
         - name: frontend
           image: estate-frontend:latest
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 80

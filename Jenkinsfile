@@ -2,69 +2,195 @@
 pipeline {
     agent any
 
-    environment {
-        DOCKER = 'C:\\Users\\Amjad\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.exe'
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timeout(time: 45, unit: 'MINUTES')
+    }
 
-        KUBECTL = 'C:\\Users\\Amjad\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\kubectl.exe'
+    parameters {
+        string(name: 'IMAGE_REGISTRY', defaultValue: '', description: 'Optional registry, for example ghcr.io/your-user')
+        string(name: 'IMAGE_TAG', defaultValue: '', description: 'Optional image tag (defaults to the Jenkins build number)')
+        booleanParam(name: 'PUSH_IMAGES', defaultValue: false, description: 'Push backend and frontend images')
+        string(name: 'REGISTRY_CREDENTIALS_ID', defaultValue: '', description: 'Jenkins Username with password credential ID')
+        booleanParam(name: 'DEPLOY_TO_KUBERNETES', defaultValue: false, description: 'Deploy to Kubernetes')
+        string(name: 'KUBECONFIG_CREDENTIALS_ID', defaultValue: '', description: 'Jenkins Secret file credential ID containing kubeconfig')
+    }
+
+    environment {
+        BUILD_IMAGE_TAG = "${params.IMAGE_TAG ?: env.BUILD_NUMBER}"
     }
 
     stages {
-
-        stage('Git Checkout') {
+        stage('Checkout') {
             steps {
-                echo 'Code downloaded from GitHub'
+                checkout([
+                    $class: 'GitSCM',
+                    branches: scm.branches,
+                    extensions: scm.extensions + [[$class: 'CleanCheckout']],
+                    userRemoteConfigs: scm.userRemoteConfigs
+                ])
             }
         }
 
         stage('Check Tools') {
             steps {
-                echo 'Checking installed tools...'
-
-                bat 'node --version'
-                bat 'npm --version'
-                bat '"%DOCKER%" --version'
-                bat '"%KUBECTL%" version --client'
-            }
-        }
-
-        stage('Build Backend Image') {
-            steps {
-                echo 'Building Backend Docker Image...'
-
-                dir('backend') {
-                    bat '"%DOCKER%" build -t estate-management-system-backend:latest .'
+                script {
+                    if (isUnix()) {
+                        sh 'node --version && npm --version && docker --version && kubectl version --client'
+                    } else {
+                        bat 'node --version && npm --version && docker --version && kubectl version --client'
+                    }
                 }
             }
         }
 
-        stage('Build Frontend Image') {
-            steps {
-                echo 'Building Frontend Docker Image...'
-
-                dir('frontend') {
-                    bat '"%DOCKER%" build -t estate-management-system-frontend:latest .'
+        stage('Install and Test') {
+            parallel {
+                stage('Backend') {
+                    steps {
+                        dir('backend') {
+                            script {
+                                if (isUnix()) {
+                                    sh 'npm ci && npm test'
+                                } else {
+                                    bat 'npm ci && npm test'
+                                }
+                            }
+                        }
+                    }
+                }
+                stage('Frontend') {
+                    steps {
+                        dir('frontend') {
+                            script {
+                                if (isUnix()) {
+                                    sh 'npm ci && npm test && npm run build'
+                                } else {
+                                    bat 'npm ci && npm test && npm run build'
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        stage('Verify Docker Images') {
+        stage('Build Docker Images') {
             steps {
-                bat '"%DOCKER%" images'
+                script {
+                    def registry = params.IMAGE_REGISTRY?.trim()
+                    def backendImage = registry ? "${registry}/estate-backend:${BUILD_IMAGE_TAG}" : "estate-backend:${BUILD_IMAGE_TAG}"
+                    def frontendImage = registry ? "${registry}/estate-frontend:${BUILD_IMAGE_TAG}" : "estate-frontend:${BUILD_IMAGE_TAG}"
+
+                    env.BACKEND_IMAGE = backendImage
+                    env.FRONTEND_IMAGE = frontendImage
+                    env.IMAGE_REGISTRY = params.IMAGE_REGISTRY?.trim() ?: ''
+                    env.REGISTRY_HOST = registry ? registry.tokenize('/')[0] : ''
+
+                    if (isUnix()) {
+                        sh "docker build -t '${backendImage}' -t '${registry ? registry + '/estate-backend:latest' : 'estate-backend:latest'}' ./backend"
+                        sh "docker build -t '${frontendImage}' -t '${registry ? registry + '/estate-frontend:latest' : 'estate-frontend:latest'}' ./frontend"
+                    } else {
+                        bat "docker build -t \"${backendImage}\" -t \"${registry ? registry + '/estate-backend:latest' : 'estate-backend:latest'}\" .\\backend"
+                        bat "docker build -t \"${frontendImage}\" -t \"${registry ? registry + '/estate-frontend:latest' : 'estate-frontend:latest'}\" .\\frontend"
+                    }
+                }
+            }
+        }
+
+        stage('Push Docker Images') {
+            when {
+                expression { return params.PUSH_IMAGES }
+            }
+            steps {
+                script {
+                    if (!params.IMAGE_REGISTRY?.trim()) {
+                        error('IMAGE_REGISTRY is required when PUSH_IMAGES is enabled.')
+                    }
+                    if (!params.REGISTRY_CREDENTIALS_ID?.trim()) {
+                        error('REGISTRY_CREDENTIALS_ID is required when PUSH_IMAGES is enabled.')
+                    }
+                }
+                withCredentials([usernamePassword(
+                    credentialsId: params.REGISTRY_CREDENTIALS_ID,
+                    usernameVariable: 'REGISTRY_USERNAME',
+                    passwordVariable: 'REGISTRY_PASSWORD'
+                )]) {
+                    script {
+                        def registryHost = params.IMAGE_REGISTRY.tokenize('/')[0]
+                        if (isUnix()) {
+                            sh 'printf "%s" "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" -u "$REGISTRY_USERNAME" --password-stdin'
+                            sh 'docker push "$BACKEND_IMAGE" && docker push "$FRONTEND_IMAGE"'
+                            sh 'docker push "${IMAGE_REGISTRY}/estate-backend:latest" && docker push "${IMAGE_REGISTRY}/estate-frontend:latest"'
+                        } else {
+                            withEnv(["REGISTRY_HOST=${registryHost}"]) {
+                                bat 'docker login "%REGISTRY_HOST%" -u "%REGISTRY_USERNAME%" -p "%REGISTRY_PASSWORD%"'
+                                bat 'docker push "%BACKEND_IMAGE%" && docker push "%FRONTEND_IMAGE%"'
+                                bat 'docker push "%IMAGE_REGISTRY%/estate-backend:latest" && docker push "%IMAGE_REGISTRY%/estate-frontend:latest"'
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when {
+                expression { return params.DEPLOY_TO_KUBERNETES }
+            }
+            steps {
+                script {
+                    if (!params.KUBECONFIG_CREDENTIALS_ID?.trim()) {
+                        error('KUBECONFIG_CREDENTIALS_ID is required when DEPLOY_TO_KUBERNETES is enabled.')
+                    }
+                }
+                withCredentials([file(
+                    credentialsId: params.KUBECONFIG_CREDENTIALS_ID,
+                    variable: 'KUBECONFIG'
+                )]) {
+                    script {
+                        if (isUnix()) {
+                            sh 'kubectl apply -f k8s/mongo.yaml'
+                            sh 'kubectl apply -f k8s/backend-deployment.yaml'
+                            sh 'kubectl apply -f k8s/frontend-deployment.yaml'
+                            sh 'kubectl apply -f k8s/services.yaml'
+                            sh 'kubectl set image deployment/estate-backend backend="$BACKEND_IMAGE"'
+                            sh 'kubectl set image deployment/estate-frontend frontend="$FRONTEND_IMAGE"'
+                            sh 'kubectl rollout status deployment/estate-backend --timeout=180s'
+                            sh 'kubectl rollout status deployment/estate-frontend --timeout=180s'
+                        } else {
+                            bat 'kubectl apply -f k8s\\mongo.yaml'
+                            bat 'kubectl apply -f k8s\\backend-deployment.yaml'
+                            bat 'kubectl apply -f k8s\\frontend-deployment.yaml'
+                            bat 'kubectl apply -f k8s\\services.yaml'
+                            bat 'kubectl set image deployment/estate-backend backend="%BACKEND_IMAGE%"'
+                            bat 'kubectl set image deployment/estate-frontend frontend="%FRONTEND_IMAGE%"'
+                            bat 'kubectl rollout status deployment/estate-backend --timeout=180s'
+                            bat 'kubectl rollout status deployment/estate-frontend --timeout=180s'
+                        }
+                    }
+                }
             }
         }
     }
 
     post {
         success {
-            echo 'Estate Management CI/CD Pipeline Successful!'
+            echo 'Estate Management Jenkins pipeline completed successfully.'
         }
-
         failure {
-            echo 'Pipeline Failed! Check Console Output.'
+            echo 'Estate Management Jenkins pipeline failed. Check the console output.'
         }
-
         always {
-            echo 'Jenkins Pipeline Execution Completed.'
+            script {
+                if (isUnix()) {
+                    sh 'docker images estate-backend estate-frontend 2>/dev/null || true'
+                } else {
+                    bat 'docker images estate-backend estate-frontend'
+                }
+            }
         }
     }
 }

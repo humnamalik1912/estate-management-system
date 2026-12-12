@@ -112,3 +112,18 @@ The tests cover password hashing/session signatures, request-model validation (i
 ## Deployment
 
 The GitHub Actions workflow builds and publishes frontend and backend images to GitHub Container Registry when changes are pushed to `main`. Configure image names, MongoDB credentials, `JWT_SECRET`, allowed frontend origin, and HTTPS for the target environment before deployment. The `Jenkinsfile` provides a basic image-build pipeline.
+
+## Jenkins pipeline
+
+Create a Pipeline job in Jenkins and set **Pipeline script from SCM** to this Git repository with `Jenkinsfile` as the script path. The job runs on a Windows or Linux agent with Node.js 22, npm, Docker, and kubectl available on `PATH`.
+
+Pipeline parameters:
+
+- `IMAGE_REGISTRY`: optional registry prefix such as `ghcr.io/your-user`
+- `IMAGE_TAG`: optional image tag; the Jenkins build number is used by default
+- `PUSH_IMAGES`: push both images to the registry
+- `REGISTRY_CREDENTIALS_ID`: Jenkins **Username with password** credential used for registry login
+- `DEPLOY_TO_KUBERNETES`: apply the Kubernetes manifests and wait for both deployments
+- `KUBECONFIG_CREDENTIALS_ID`: Jenkins **Secret file** credential containing the target kubeconfig
+
+Before Kubernetes deployment, create `estate-backend-secrets` and `estate-backend-config` in the target namespace. The backend deployment requires a secret key named `jwt-secret` and reads `web-origin` from the optional `estate-backend-config` ConfigMap. For Docker Desktop Kubernetes, apply the MongoDB, backend, frontend, and service manifests first and keep the Jenkins deployment option disabled if no external cluster is required.
